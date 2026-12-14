@@ -85,6 +85,8 @@ class DatabaseSeeder extends Seeder
                 // Демонстрационные данные не должны останавливать сидирование.
             }
         }
+
+        $this->call(NextWeekSeeder::class);
     }
 
     private function membership(

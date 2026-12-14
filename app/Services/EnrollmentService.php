@@ -18,9 +18,33 @@ class EnrollmentService
      */
     public function enroll(Client $client, Training $training, ?Membership $membership = null): ClientTraining
     {
-        $membership ??= $client->memberships()
+        return DB::transaction(function () use ($client, $training, $membership): ClientTraining {
+            // Админка и сайт могут одновременно занять последнее место.
+            $training = Training::lockForUpdate()->findOrFail($training->getKey());
+            $membership = $membership
+                ? Membership::lockForUpdate()->findOrFail($membership->getKey())
+                : $this->membershipFor($client, $training);
+
+            $this->assertCanEnroll($client, $training, $membership);
+
+            // Посещение резервируется в момент записи.
+            $membership->decrement('visits_left');
+
+            return ClientTraining::create([
+                'client_id' => $client->getKey(),
+                'training_id' => $training->getKey(),
+                'membership_id' => $membership->getKey(),
+                'attended' => false,
+            ]);
+        });
+    }
+
+    private function membershipFor(Client $client, Training $training): Membership
+    {
+        $membership = $client->memberships()
             ->activeFor($training->starts_at)
             ->orderByDesc('ends_at')
+            ->lockForUpdate()
             ->first();
 
         if ($membership === null) {
@@ -43,19 +67,7 @@ class EnrollmentService
             );
         }
 
-        return DB::transaction(function () use ($client, $training, $membership): ClientTraining {
-            $this->assertCanEnroll($client, $training, $membership);
-
-            // Посещение резервируется в момент записи.
-            $membership->decrement('visits_left');
-
-            return ClientTraining::create([
-                'client_id' => $client->getKey(),
-                'training_id' => $training->getKey(),
-                'membership_id' => $membership->getKey(),
-                'attended' => false,
-            ]);
-        });
+        return $membership;
     }
 
     /**
